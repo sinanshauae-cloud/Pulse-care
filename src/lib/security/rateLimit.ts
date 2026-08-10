@@ -6,27 +6,31 @@ interface RateLimitRecord {
 const cache = new Map<string, RateLimitRecord>();
 
 export interface RateLimitOptions {
-  limit?: number; // max requests per window
-  windowMs?: number; // window size in milliseconds
+  limit?: number;
+  windowMs?: number;
 }
 
+/**
+ * Development/local fallback rate limiter.
+ *
+ * Production must use a distributed limiter (for example Upstash Redis)
+ * before the application is deployed to multiple instances. This module is
+ * intentionally kept as a small adapter so that the storage implementation
+ * can be replaced without changing the API route.
+ */
 export function checkRateLimit(
   identifier: string,
   options: RateLimitOptions = {}
 ): { allowed: boolean; remaining: number; resetTime: number } {
-  const limit = options.limit || 5; // default 5 submissions
-  const windowMs = options.windowMs || 60 * 1000; // default 1 minute window
+  const limit = options.limit ?? 5;
+  const windowMs = options.windowMs ?? 60 * 1000;
   const now = Date.now();
-
   const currentRecord = cache.get(identifier);
 
-  if (!currentRecord || now > currentRecord.resetAt) {
-    const newRecord: RateLimitRecord = {
-      count: 1,
-      resetAt: now + windowMs,
-    };
-    cache.set(identifier, newRecord);
-    return { allowed: true, remaining: limit - 1, resetTime: newRecord.resetAt };
+  if (!currentRecord || now >= currentRecord.resetAt) {
+    const resetAt = now + windowMs;
+    cache.set(identifier, { count: 1, resetAt });
+    return { allowed: true, remaining: Math.max(0, limit - 1), resetTime: resetAt };
   }
 
   if (currentRecord.count >= limit) {
@@ -34,18 +38,9 @@ export function checkRateLimit(
   }
 
   currentRecord.count += 1;
-  cache.set(identifier, currentRecord);
-  return { allowed: true, remaining: limit - currentRecord.count, resetTime: currentRecord.resetAt };
-}
-
-// Cleanup expired cache entries periodically
-if (typeof setInterval !== 'undefined') {
-  setInterval(() => {
-    const now = Date.now();
-    for (const [key, record] of cache.entries()) {
-      if (now > record.resetAt) {
-        cache.delete(key);
-      }
-    }
-  }, 5 * 60 * 1000);
+  return {
+    allowed: true,
+    remaining: Math.max(0, limit - currentRecord.count),
+    resetTime: currentRecord.resetAt,
+  };
 }
