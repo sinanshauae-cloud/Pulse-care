@@ -11,9 +11,12 @@ export interface IEmailService {
 
 export class MockEmailService implements IEmailService {
   async sendEmail(payload: EmailPayload) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Mock email service is disabled in production. Configure RESEND_API_KEY.');
+    }
+
     console.log(`[MOCK EMAIL SERVICE] Sending email to: ${payload.to}`);
     console.log(`[MOCK EMAIL SERVICE] Subject: ${payload.subject}`);
-    console.log(`[MOCK EMAIL SERVICE] Body:\n${payload.html}`);
     return { success: true, messageId: `mock-msg-${Date.now()}` };
   }
 }
@@ -24,13 +27,12 @@ export class ResendEmailService implements IEmailService {
 
   constructor(apiKey?: string, defaultFrom?: string) {
     this.apiKey = apiKey || process.env.RESEND_API_KEY || '';
-    this.defaultFrom = defaultFrom || process.env.NOTIFICATION_EMAIL_FROM || 'PulseCare AMC <no-reply@pulsecare.com>';
+    this.defaultFrom = defaultFrom || process.env.NOTIFICATION_EMAIL_FROM || '';
   }
 
   async sendEmail(payload: EmailPayload) {
-    if (!this.apiKey || this.apiKey.startsWith('re_mock_')) {
-      // Fallback to mock service when API key is not configured for production
-      return new MockEmailService().sendEmail(payload);
+    if (!this.apiKey || !this.defaultFrom) {
+      throw new Error('Email service is not configured. Set RESEND_API_KEY and NOTIFICATION_EMAIL_FROM.');
     }
 
     try {
@@ -62,8 +64,12 @@ export class ResendEmailService implements IEmailService {
   }
 }
 
-// Global factory instance for dependency injection
+const isProduction = process.env.NODE_ENV === 'production';
+const hasEmailConfig = Boolean(process.env.RESEND_API_KEY && process.env.NOTIFICATION_EMAIL_FROM);
+
+if (isProduction && !hasEmailConfig) {
+  console.warn('Email service is not configured. Lead emails will fail until RESEND_API_KEY and NOTIFICATION_EMAIL_FROM are set.');
+}
+
 export const emailService: IEmailService =
-  process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.startsWith('re_mock_')
-    ? new ResendEmailService()
-    : new MockEmailService();
+  hasEmailConfig ? new ResendEmailService() : new MockEmailService();
